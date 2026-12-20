@@ -1,5 +1,7 @@
+#keeps the variables private
 .env
 .env.*
+# ignore dependences
 node_modules/
 public/build/
 test/
