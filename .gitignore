@@ -1,4 +1,12 @@
+# keeps the envornment variables private
 .env
+.env.*
+!.env.example
+
+
+#this ignores installed dependencies
 node_modules/
-.env
+public/build/
 .vercel/
+.DS_Store
+*.log
