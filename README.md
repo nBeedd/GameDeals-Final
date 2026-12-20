@@ -119,11 +119,6 @@ The website is hosted on Vercel and uses Supabase as its database. Updates pushe
 - Wishlists across multiple devices
 - More search and filter options
 
-## Additional Documentation
-
-- [Setup and Testing Guide](docs/README.md)
-- [Database Setup](docs/wishlist.sql)
-
 ## Credits
 
 - [CheapShark API](https://apidocs.cheapshark.com/)
