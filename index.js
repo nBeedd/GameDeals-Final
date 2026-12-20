@@ -1,3 +1,4 @@
+// sets up the server
 const express = require('express');
 const { createClient } = require('@supabase/supabase-js');
 const { randomUUID } = require('node:crypto');
@@ -9,14 +10,19 @@ const port = process.env.PORT || 3000;
 app.use(express.json({ limit: '4kb' }));
 app.use(express.static(__dirname + '/public'));
 
-// Each page can be opened directly or refreshed.
+// each page can be opened directly or refreshed
 app.get(['/about', '/help', '/search', '/game', '/wishlist'], (req, res) => {
   res.sendFile('public/index.html', { root: __dirname });
 });
 
+//checks uf the store id or game is valid
+
 function validId(value) {
   return ['number', 'string'].includes(typeof value) && /^[1-9]\d{0,8}$/.test(String(value));
 }
+
+// gets the data from Cheapshark
+
 
 async function cheapShark(path, params = {}) {
   const url = new URL('https://www.cheapshark.com/api/1.0/' + path);
@@ -44,7 +50,7 @@ app.get('/api/stores', async (req, res) => {
   })));
 });
 
-// A game can have several stores in the same result. Keep the best offer for each.
+// a game can have several stores in the same result
 app.get('/api/deals', async (req, res) => {
   const { store, max, sort = 'popular', page = '0' } = req.query;
   const sorts = { popular: 'ReviewCount', savings: 'Savings', price: 'Price', rating: 'DealRating' };
@@ -106,8 +112,7 @@ app.get('/api/games/:id', async (req, res) => {
   res.json({ id, ...game.info, lowest: game.cheapestPriceEver, deals: game.deals });
 });
 
-// The browser holds only a random cookie. Supabase holds the actual wishlist.
-// Use a publishable key so the database also enforces the row access policy.
+// browser holds only a random cookie
 app.use('/api/wishlist', (req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   const { SUPABASE_URL, SUPABASE_KEY } = process.env;
