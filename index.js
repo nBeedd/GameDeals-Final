@@ -97,3 +97,96 @@ app.get('/api/games', async (req, res) => {
   res.json(games);
 });
 
+app.get('/api/games/:id', async (req, res) => {
+  const { id } = req.params;
+  if (!validId(id)) return res.status(400).json({ message: 'Invalid game ID.' });
+  const game = await cheapShark('games', { id });
+  if (!game?.info) return res.status(404).json({ message: 'Game not found.' });
+  game.deals.sort((a, b) => Number(a.price) - Number(b.price));
+  res.json({ id, ...game.info, lowest: game.cheapestPriceEver, deals: game.deals });
+});
+
+// The browser holds only a random cookie. Supabase holds the actual wishlist.
+// Use a publishable key so the database also enforces the row access policy.
+app.use('/api/wishlist', (req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  const { SUPABASE_URL, SUPABASE_KEY } = process.env;
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    return res.status(503).json({ message: 'Wishlist setup is incomplete. Check the Supabase settings.' });
+  }
+
+  const cookie = req.headers.cookie?.match(/(?:^|;\s*)gd_list=([a-f0-9-]{36})(?:;|$)/);
+  const visitor = cookie ? cookie[1] : randomUUID();
+  if (!cookie) {
+    res.cookie('gd_list', visitor, {
+      httpOnly: true, secure: Boolean(process.env.VERCEL) || req.secure,
+      sameSite: 'lax', maxAge: 365 * 24 * 60 * 60 * 1000
+    });
+  }
+  req.visitor = visitor;
+  req.db = createClient(SUPABASE_URL, SUPABASE_KEY, {
+    global: { headers: { 'x-wishlist-id': visitor } },
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  next();
+});
+
+app.get('/api/wishlist', async (req, res) => {
+  const { data, error } = await req.db.from('gamedeals_wishlist')
+    .select('game_id, title, price_at_save, saved_at')
+    .eq('visitor_id', req.visitor).order('saved_at', { ascending: false });
+  if (error) throw error;
+  const items = data.map(row => ({
+    id: String(row.game_id), title: row.title, savedPrice: row.price_at_save, savedAt: row.saved_at
+  }));
+  if (req.query.refresh !== '1' || !items.length) return res.json(items);
+
+  const refreshed = [];
+  for (let i = 0; i < items.length; i += 20) {
+    const ids = items.slice(i, i + 20).map(item => item.id);
+    refreshed.push(...await currentPrices(ids));
+  }
+  const prices = new Map(refreshed.map(game => [game.id, game]));
+  res.json(items.map(item => ({ ...item, ...prices.get(item.id) })));
+});
+
+app.post('/api/wishlist', async (req, res) => {
+  const id = req.body?.id;
+  if (!validId(id)) return res.status(400).json({ message: 'Choose a valid game.' });
+  // Look up the title and price instead of trusting values submitted by a browser.
+  const game = await cheapShark('games', { id });
+  if (!game?.info) return res.status(404).json({ message: 'Game not found.' });
+  const prices = game.deals.map(deal => Number(deal.price));
+  const { error } = await req.db.from('gamedeals_wishlist').insert({
+    visitor_id: req.visitor, game_id: Number(id), title: game.info.title,
+    price_at_save: prices.length ? Math.min(...prices) : null
+  });
+  if (error && error.code !== '23505') throw error;
+  res.status(error ? 200 : 201).json({ id: String(id), title: game.info.title });
+});
+
+app.delete('/api/wishlist/:id', async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ message: 'Invalid game ID.' });
+  const { error } = await req.db.from('gamedeals_wishlist').delete()
+    .eq('visitor_id', req.visitor).eq('game_id', req.params.id);
+  if (error) throw error;
+  res.status(204).end();
+});
+
+app.use('/api', (req, res) => res.status(404).json({ message: 'Unknown API route.' }));
+app.use((error, req, res, next) => {
+  if (error.status === 400 || error.status === 413) {
+    return res.status(error.status).json({ message: 'Please send a small, valid JSON request.' });
+  }
+  console.error('Request failed:', req.path, error.code || error.name);
+  if (error.status === 429) {
+    return res.status(429).json({ message: 'CheapShark is busy. Please try again in a few minutes.' });
+  }
+  const reason = req.path.startsWith('/api/wishlist') ? 'your wishlist' : 'game prices';
+  res.status(502).json({ message: 'Could not load ' + reason + '. Please try again.' });
+});
+
+if (require.main === module) {
+  app.listen(port, () => console.log('GameDeals is running on port ' + port));
+}
+module.exports = app;
